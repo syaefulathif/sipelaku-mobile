@@ -1,3 +1,4 @@
+
 name: Build SIPELAKU Android APK
 
 on:
@@ -8,17 +9,27 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
+
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          flutter-version: '3.50.1'
+          cache: true
+
+      - run: flutter --version
+
       - run: flutter pub get
-      - run: flutter build apk --release --android-skip-build-dependency-validation
+
+      - run: flutter build apk --release
+
       - uses: actions/upload-artifact@v4
         with:
           name: sipelaku-apk
