@@ -8,7 +8,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:webview_flutter/webview_flutter.dart';
+import 'sim_view_mobile.dart' if (dart.library.js_interop) 'sim_view_web.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,7 +45,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
   final String supabaseKey = 'sb_publishable_F7xce4URvDCXY3CADzi0tw_JrLtAEUv';
 
   Map<String, dynamic>? currentUser;
-  WebViewController? webController;
+  SimView? simView;
 
   bool isRegisterMode = false;
   bool isSubmitting = false;
@@ -162,25 +162,17 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
           '<script>window.SIPELAKU_USER = $userJson; window.SUPA_URL = "$supabaseUrl"; window.SUPA_KEY = "$supabaseKey"; window.SIPELAKU_SAVED = $savedJson;</script>';
       final injectedHtml = _sipelakuHtml.replaceFirst('<body>', '<body>$userScript');
 
-      final controller = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(const Color(0xFFEEF4FB));
-
-      controller.addJavaScriptChannel(
-        'Sipelaku',
-        onMessageReceived: (message) {
-          final data = json.decode(message.message) as Map<String, dynamic>;
+      final view = SimView(injectedHtml, (message) {
+          final data = json.decode(message) as Map<String, dynamic>;
           String aman(Object? v) => json.encode(v).replaceAll('<', r'\u003c');
           final ulangScript =
               '<script>window.SIPELAKU_USER = $userJson; window.SUPA_URL = "$supabaseUrl"; window.SUPA_KEY = "$supabaseKey"; window.SIPELAKU_SAVED = ${aman(data['saved'])}; window.SIPELAKU_BOOT = ${aman(data['boot'])}; window.SIPELAKU_IDS = ${aman(data['ids'])};</script>';
-          controller.loadHtmlString(_sipelakuHtml.replaceFirst('<body>', '<body>$ulangScript'));
-        },
-      );
-      controller.loadHtmlString(injectedHtml);
+          return _sipelakuHtml.replaceFirst('<body>', '<body>$ulangScript');
+      });
 
       setState(() {
         currentUser = user;
-        webController = controller;
+        simView = view;
         isSubmitting = false;
       });
     } catch (e) {
@@ -193,7 +185,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (currentUser != null && webController != null) {
+    if (currentUser != null && simView != null) {
       return Scaffold(
         body: SafeArea(
           child: Column(
@@ -219,8 +211,9 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                         minimumSize: const Size(0, 28),
                       ),
                       onPressed: () => setState(() {
+                        simView?.dispose();
                         currentUser = null;
-                        webController = null;
+                        simView = null;
                       }),
                       child: const Text('Keluar', style: TextStyle(fontSize: 12.5)),
                     ),
@@ -228,7 +221,7 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
                 ),
               ),
               Expanded(
-                child: WebViewWidget(controller: webController!),
+                child: simView!.build(),
               ),
             ],
           ),
