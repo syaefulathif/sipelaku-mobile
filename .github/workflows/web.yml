@@ -1,0 +1,32 @@
+name: Web
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build web
+        run: |
+          flutter create --platforms=web --project-name sipelaku "$RUNNER_TEMP/app"
+          cp lib/*.dart "$RUNNER_TEMP/app/lib/"
+          cd "$RUNNER_TEMP/app"
+          flutter pub add http webview_flutter web
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/app/build/web
+      - id: deploy
+        uses: actions/deploy-pages@v4
