@@ -20,7 +20,10 @@ jobs:
           channel: stable
       - name: Build web
         run: |
-          flutter pub get
+          flutter create --platforms=web --project-name sipelaku "$RUNNER_TEMP/app"
+          cp lib/*.dart "$RUNNER_TEMP/app/lib/"
+          cd "$RUNNER_TEMP/app"
+          flutter pub add http webview_flutter web
           flutter build web --release --base-href "/${{ github.event.repository.name }}/"
       - uses: actions/upload-pages-artifact@v3
         with:
