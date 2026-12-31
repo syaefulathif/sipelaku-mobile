@@ -130,9 +130,36 @@ class _AuthGateScreenState extends State<AuthGateScreen> {
         user = list.first as Map<String, dynamic>;
       }
 
+      // 1. Ambil progres tersimpan milik user ini dari Supabase
+      Map<String, dynamic> savedAttempts = {};
+      try {
+        final progRes = await http.get(
+          Uri.parse(
+            '$supabaseUrl/rest/v1/user_attempts?user_id=eq.${user['id']}&select=id,mode,score,answers_detail&order=id.desc',
+          ),
+          headers: _headers,
+        );
+        if (progRes.statusCode == 200) {
+          final rows = json.decode(progRes.body) as List;
+          for (final row in rows) {
+            final modeName = (row['mode'] ?? 'Latihan').toString();
+            // Ambil record paling baru untuk setiap mode (Latihan / Ujian)
+            if (!savedAttempts.containsKey(modeName)) {
+              savedAttempts[modeName] = {
+                'attempt_id': row['id'],
+                'score': row['score'],
+                'answers_detail': row['answers_detail'],
+              };
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 2. Suntikkan data user & progres tersimpan ke dalam WebView
       final userJson = json.encode({'id': user['id'], 'name': user['name'], 'email': user['email']});
+      final savedJson = json.encode(savedAttempts);
       final userScript =
-          '<script>window.SIPELAKU_USER = $userJson; window.SUPA_URL = "$supabaseUrl"; window.SUPA_KEY = "$supabaseKey";</script>';
+          '<script>window.SIPELAKU_USER = $userJson; window.SUPA_URL = "$supabaseUrl"; window.SUPA_KEY = "$supabaseKey"; window.SIPELAKU_SAVED = $savedJson;</script>';
       final injectedHtml = _sipelakuHtml.replaceFirst('<body>', '<body>$userScript');
 
       final controller = WebViewController()
@@ -332,7 +359,7 @@ if(UJ)Object.assign(D,{"akun": [{"kode": "101", "nama": "Kas"}, {"kode": "102", 
 function ganti(x){try{localStorage.sipP=x}catch(e){}location.reload()}
 let M={mode:'Latihan',J:{},L:[],C:{},done:false},pg='home',cur,f={},msg='',bantu=false;
 try{M=JSON.parse(localStorage[KEY])||M}catch(e){}
-const save=()=>{try{localStorage[KEY]=JSON.stringify(M)}catch(e){}};
+let save=()=>{try{localStorage[KEY]=JSON.stringify(M)}catch(e){}};
 const rp=n=>(n=n||0)<0?'(Rp'+(-n).toLocaleString('id-ID')+')':'Rp'+n.toLocaleString('id-ID'),nm=c=>D.akun.find(a=>a.kode==c)?.nama||'';
 const G={trx:D.soal.slice(0,NT).map(s=>({...s,id:'T'+s.id})),adj:D.soal.slice(NT),tutup:D.penutup.map((c,i)=>({id:'C'+(i+1),tanggal:'2027-01-31',bukti:c.bukti,kunci:c}))},ALL=[...G.trx,...G.adj,...G.tutup];
 const judul={trx:'Jurnal transaksi',adj:'Jurnal penyesuaian',tutup:'Jurnal penutup'};
@@ -600,10 +627,105 @@ return`<div class="k">${kepala('CATATAN ATAS LAPORAN KEUANGAN','Untuk periode 15
 +sec_('Aset tetap dan penyusutan')+AT.map(x=>`<p><b>${nm(x.a)}</b></p>`+ln('Harga perolehan',x.h,0,1)+ln('Umur ekonomis',x.u+' bulan',0,1)+ln('Beban penyusutan (15 hari)',x.b,0,1)+ln('Akumulasi penyusutan',-x.k,0,1)+ln('Nilai buku',x.h-x.k,1,1)).join('')+ln('Jumlah harga perolehan',AT.reduce((t,x)=>t+x.h,0),1)+ln('Jumlah akumulasi penyusutan',-AT.reduce((t,x)=>t+x.k,0),1)+ln('Nilai buku aset tetap',AT.reduce((t,x)=>t+x.h-x.k,0),1)+pihak_('201')+pihak_('211')+daftar('Liabilitas lainnya',['202','203','204','205','206','212'].map(nama),1)
 +sec_('Ekuitas')+(()=>{const mo=-saldo(['trx','adj'],'301'),pr=saldo(['trx','adj'],'302'),lb=-D.akun.filter(a=>a.kode>='4').reduce((s,a)=>s+saldo(['trx','adj'],a.kode),0);return ln('Modal awal',0,0,1)+ln('Setoran modal',mo,0,1)+ln('Laba (rugi) bersih',lb,0,1)+ln('Prive',-pr,0,1)+ln('Modal akhir',mo+lb-pr,1)})()+(Object.values(M.N).filter(x=>x).map(x=>`<p>Catatan: ${x.replace(/</g,'&lt;')}</p>`).join(''))+'</div>'};
 const d9=draw;draw=()=>{d9();const e=document.getElementById('m');e.innerHTML=e.innerHTML.replace(/31 Januari/g,'15 Januari').replace(/Untuk bulan yang berakhir pada/g,'Untuk periode 15 hari yang berakhir pada').replace(/Bulan yang berakhir/g,'Periode 15 hari yang berakhir')};}
-// Sinkronisasi Skor & Peringkat Nyata ke Supabase
+// Sinkronisasi Progres Jawaban (answers_detail), Skor, & Peringkat Nyata ke Supabase
 let REAL_LEADERS = [];
-let LAST_SENT_SCORE = null;
+let ATTEMPT_IDS = {};
+let SAVE_TIMER = null;
 
+function hitungSkorSekarang() {
+  const benar = ALL.filter(s => M.J[s.id] && !beda(s).length).length;
+  return Math.max(0, benar * 10 - M.L.length * 2 + calkPoin());
+}
+
+// 1. Pulihkan progres dari Supabase saat aplikasi baru dibuka setelah login
+(function restoreFromCloud() {
+  const savedMap = window.SIPELAKU_SAVED || {};
+  Object.keys(savedMap).forEach(mKey => {
+    if (savedMap[mKey] && savedMap[mKey].attempt_id) {
+      ATTEMPT_IDS[mKey] = savedMap[mKey].attempt_id;
+    }
+  });
+
+  const currentMode = M.mode || 'Latihan';
+  const entry = savedMap[currentMode] || savedMap['Latihan'] || savedMap['Ujian'];
+  if (entry && entry.answers_detail && typeof entry.answers_detail === 'object') {
+    M = Object.assign(
+      { mode: 'Latihan', J: {}, L: [], C: {}, N: {}, E: [], done: false },
+      entry.answers_detail
+    );
+    try { localStorage[KEY] = JSON.stringify(M); } catch (e) {}
+  }
+})();
+
+// 2. Fungsi kirim progres + skor ke tabel user_attempts (INSERT jika baru, UPDATE jika sudah ada)
+async function pushProgressToCloud(immediate = false) {
+  const userId = window.SIPELAKU_USER ? window.SIPELAKU_USER.id : null;
+  const supaUrl = window.SUPA_URL;
+  const supaKey = window.SUPA_KEY;
+  if (!userId || !supaUrl || !supaKey) return;
+
+  const runSync = async () => {
+    const modeNow = M.mode || 'Latihan';
+    const scoreVal = hitungSkorSekarang();
+    const hdr = {
+      'apikey': supaKey,
+      'Authorization': 'Bearer ' + supaKey,
+      'Content-Type': 'application/json',
+      'Prefer': 'return=representation'
+    };
+
+    const payload = {
+      user_id: userId,
+      simulation_period_id: 1,
+      mode: modeNow,
+      score: scoreVal,
+      answers_detail: M
+    };
+
+    try {
+      const existingId = ATTEMPT_IDS[modeNow];
+      if (existingId) {
+        await fetch(supaUrl + '/rest/v1/user_attempts?id=eq.' + existingId, {
+          method: 'PATCH',
+          headers: hdr,
+          body: JSON.stringify({
+            score: scoreVal,
+            answers_detail: M
+          })
+        });
+      } else {
+        const res = await fetch(supaUrl + '/rest/v1/user_attempts', {
+          method: 'POST',
+          headers: hdr,
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const created = await res.json();
+          if (Array.isArray(created) && created.length > 0) {
+            ATTEMPT_IDS[modeNow] = created[0].id;
+          }
+        }
+      }
+    } catch (e) {}
+  };
+
+  if (immediate) {
+    clearTimeout(SAVE_TIMER);
+    await runSync();
+  } else {
+    clearTimeout(SAVE_TIMER);
+    SAVE_TIMER = setTimeout(runSync, 400);
+  }
+}
+
+// 3. Kaitkan fungsi save() lokal agar otomatis menyinkronkan ke Supabase
+const originalSave = save;
+save = () => {
+  originalSave();
+  pushProgressToCloud(false);
+};
+
+// 4. Sinkronisasi Peringkat Pengguna di Halaman Skor
 async function syncScoreAndLeaderboard(scoreVal) {
   const userName = window.SIPELAKU_USER ? window.SIPELAKU_USER.name : 'Anda';
   const userId = window.SIPELAKU_USER ? window.SIPELAKU_USER.id : null;
@@ -625,6 +747,8 @@ async function syncScoreAndLeaderboard(scoreVal) {
 
   if (!userId || !supaUrl || !supaKey) return;
 
+  await pushProgressToCloud(true);
+
   const hdr = {
     'apikey': supaKey,
     'Authorization': 'Bearer ' + supaKey,
@@ -632,20 +756,6 @@ async function syncScoreAndLeaderboard(scoreVal) {
   };
 
   try {
-    if (LAST_SENT_SCORE !== scoreVal) {
-      LAST_SENT_SCORE = scoreVal;
-      await fetch(supaUrl + '/rest/v1/user_attempts', {
-        method: 'POST',
-        headers: hdr,
-        body: JSON.stringify({
-          user_id: userId,
-          simulation_period_id: 1,
-          mode: M.mode,
-          score: scoreVal
-        })
-      });
-    }
-
     const res = await fetch(supaUrl + '/rest/v1/user_attempts?select=user_id,score,users(name)&order=score.desc&limit=50', { headers: hdr });
     if (res.ok) {
       const raw = await res.json();
@@ -667,8 +777,7 @@ const dFinal = draw;
 draw = () => {
   dFinal();
   if (pg === 'skor') {
-    const benar = ALL.filter(s => M.J[s.id] && !beda(s).length).length;
-    const v = Math.max(0, benar * 10 - M.L.length * 2 + calkPoin());
+    const v = hitungSkorSekarang();
     const cards = document.querySelectorAll('#m .k');
     cards.forEach(c => {
       if (c.innerHTML.includes('Peringkat (data contoh)')) {
@@ -680,4 +789,3 @@ draw = () => {
 };
 draw();
 </script></body></html>''';
-
